@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>극락 카메라</title>
+<style>
+:root{color-scheme:dark;--bg:#000;--ink:#f4f1ea;--dim:#9a968e;--accent:#ffd84a}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Noto Sans KR",sans-serif;overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer}
+#app{height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+#frame{position:relative;height:min(100%,calc(100vw*16/9));aspect-ratio:9/16;max-width:100vw;overflow:hidden;background:#111}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform-origin:center}
+#chips{position:absolute;top:12px;left:12px;right:12px;display:flex;flex-wrap:wrap;gap:6px;z-index:2}
+.chip{background:rgba(0,0,0,.55);padding:4px 10px;border-radius:999px;font-size:13px}
+.chip b{color:var(--accent);font-weight:600}
+#bar{position:absolute;left:0;right:0;bottom:0;padding:18px 16px 26px;display:flex;align-items:center;justify-content:space-between;z-index:2;background:linear-gradient(transparent,rgba(0,0,0,.6))}
+#shutter{width:76px;height:76px;border-radius:50%;border:4px solid #fff;background:rgba(255,255,255,.25);padding:0}
+#shutter:active{background:#fff}
+#shutter:disabled{opacity:.35}
+.side{width:64px;height:44px;border:0;background:rgba(0,0,0,.45);border-radius:22px;font-size:13px}
+#msg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:28px;text-align:center;z-index:3;background:#000}
+#msg h1{font-size:28px;line-height:1.1;margin:0}
+#msg p{margin:0;color:var(--dim);max-width:30em}
+#start{background:var(--accent);color:#111;border:0;border-radius:999px;padding:14px 28px;font-weight:700;font-size:17px}
+#err{color:#ff8a7a;font-size:13px;white-space:pre-wrap}
+#prev{position:fixed;inset:0;background:#000;display:none;flex-direction:column;z-index:5}
+#prev img{flex:1;min-height:0;width:100%;object-fit:contain}
+#prev .row{display:flex;gap:10px;padding:14px 16px calc(14px + env(safe-area-inset-bottom))}
+#prev .row>*{flex:1;text-align:center;border:0;border-radius:12px;padding:14px;font-weight:600;text-decoration:none;color:inherit;background:#222}
+#prev .row .main{background:var(--accent);color:#111}
+#info{position:fixed;inset:auto 0 0 0;max-height:70dvh;overflow:auto;background:#151515;padding:18px 16px 30px;display:none;z-index:6;border-radius:16px 16px 0 0;font-size:13px}
+#info pre{white-space:pre-wrap;word-break:break-all;color:var(--dim)}
+#info button{background:#2a2a2a;border:0;border-radius:10px;padding:10px 16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="frame">
+    <video id="v" playsinline muted autoplay></video>
+    <div id="chips"></div>
+    <div id="bar">
+      <button class="side" id="infoBtn" type="button">정보</button>
+      <button id="shutter" type="button" aria-label="셔터" disabled></button>
+      <span class="side" style="background:none"></span>
+    </div>
+    <div id="msg">
+      <h1>극락 카메라</h1>
+      <p>2배 줌, 9:16 화면이 고정된 카메라예요. 사진은 폰 안에서만 만들어지고 어디로도 보내지지 않아요.</p>
+      <button id="start" type="button">카메라 켜기</button>
+      <div id="err"></div>
+    </div>
+  </div>
+</div>
+
+<div id="prev">
+  <img id="shot" alt="찍은 사진">
+  <div class="row">
+    <button id="again" type="button">다시 찍기</button>
+    <a id="save" class="main" download="geukrak.jpg">저장</a>
+  </div>
+</div>
+
+<div id="info">
+  <p>이 폰 카메라가 알려준 기능 목록이에요. 다음 단계(노출 조절 등)를 위한 확인용이에요.</p>
+  <pre id="caps"></pre>
+  <button id="closeInfo" type="button">닫기</button>
+</div>
+
+<script>
+{
+  const $ = id => document.getElementById(id);
+  const v = $('v'), chips = $('chips'), shutter = $('shutter');
+  let track = null, digital = false, shotUrl = null;
+
+  function setChips(list){
+    chips.innerHTML = '';
+    for (const [k, val] of list){
+      const s = document.createElement('span');
+      s.className = 'chip';
+      s.append(k + ' ');
+      const b = document.createElement('b');
+      b.textContent = val;
+      s.append(b);
+      chips.append(s);
+    }
+  }
+
+  async function open(withZoom){
+    const video = {facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1080}};
+    if (withZoom) video.zoom = true;
+    return navigator.mediaDevices.getUserMedia({video, audio:false});
+  }
+
+  async function start(){
+    $('err').textContent = '';
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+      $('err').textContent = '이 브라우저는 카메라를 지원하지 않아요.';
+      return;
+    }
+    let stream;
+    try { stream = await open(true); }
+    catch (e1) {
+      try { stream = await open(false); }
+      catch (e2) { $('err').textContent = '카메라를 켜지 못했어요.\n' + e2.name + ': ' + e2.message; return; }
+    }
+    v.srcObject = stream;
+    await v.play().catch(() => {});
+    track = stream.getVideoTracks()[0];
+
+    const caps = track.getCapabilities ? track.getCapabilities() : {};
+    let zoomLabel;
+    if (caps.zoom && caps.zoom.max >= 1){
+      const z = Math.min(2, caps.zoom.max);
+      try {
+        await track.applyConstraints({advanced:[{zoom:z}]});
+        zoomLabel = '카메라 ' + z + 'x';
+        digital = z < 2;
+        if (digital) zoomLabel += ' (최대치)';
+      } catch (e) { digital = true; }
+    } else digital = true;
+    if (digital && !zoomLabel){
+      v.style.transform = 'scale(2)';
+      zoomLabel = '화면 확대 2x';
+    }
+    setChips([['줌', zoomLabel], ['비율', '9:16']]);
+
+    const st = track.getSettings ? track.getSettings() : {};
+    $('caps').textContent = 'capabilities\n' + JSON.stringify(caps, null, 1) + '\n\nsettings\n' + JSON.stringify(st, null, 1);
+    $('msg').style.display = 'none';
+    shutter.disabled = false;
+  }
+
+  function take(){
+    const vw = v.videoWidth, vh = v.videoHeight;
+    if (!vw || !vh) return;
+    const target = 9 / 16;
+    let cw, ch;
+    if (vw / vh > target){ ch = vh; cw = Math.round(vh * target); }
+    else { cw = vw; ch = Math.round(vw / target); }
+    if (digital && v.style.transform){ cw = Math.round(cw / 2); ch = Math.round(ch / 2); }
+    const sx = Math.round((vw - cw) / 2), sy = Math.round((vh - ch) / 2);
+    const c = document.createElement('canvas');
+    c.width = cw; c.height = ch;
+    c.getContext('2d').drawImage(v, sx, sy, cw, ch, 0, 0, cw, ch);
+    c.toBlob(b => {
+      if (shotUrl) URL.revokeObjectURL(shotUrl);
+      shotUrl = URL.createObjectURL(b);
+      $('shot').src = shotUrl;
+      const d = new Date(), p = n => String(n).padStart(2, '0');
+      const $s = $('save');
+      $s.href = shotUrl;
+      $s.download = 'geukrak_' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '_' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + '.jpg';
+      $('prev').style.display = 'flex';
+    }, 'image/jpeg', 0.92);
+  }
+
+  $('start').addEventListener('click', start);
+  shutter.addEventListener('click', take);
+  $('again').addEventListener('click', () => { $('prev').style.display = 'none'; });
+  $('infoBtn').addEventListener('click', () => { $('info').style.display = 'block'; });
+  $('closeInfo').addEventListener('click', () => { $('info').style.display = 'none'; });
+}
+</script>
+</body>
+</html>
